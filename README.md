@@ -37,7 +37,7 @@ titles carry the branch and the update time (Beijing time).
 - `dl/` is re-uploaded only when its contents change: `dl.manifest` holds a hash of
   the file list, and an unchanged `dl/` skips the upload entirely.
 - Compiler caching is enabled by `CONFIG_DEVEL=y` and `CONFIG_CCACHE=y` in the
-  branch's `.config` file, with `CCACHE_MAX_SIZE` (6G) applied by `ccache -M` just
+  branch's `.config` file, with `CCACHE_MAX_SIZE` (14G) applied by `ccache -M` just
   before the build.
 - `ccache.manifest` also records a **platform fingerprint** -- target architecture,
   GCC version and C library. A cache built for a different architecture or
@@ -53,6 +53,11 @@ titles carry the branch and the update time (Beijing time).
 
 **Clearing the cache:** delete that branch's `dl-cache*` and `ccache-cache*`
 Releases. To disable caching, set `CACHE_DL: false` and `CACHE_CCACHE: false`.
+
+**AC5S Rust toolchain:** the AC5S config enables `CONFIG_RUST_TOOLCHAIN_PREBUILT`
+so the source tree downloads a prebuilt `rustc`/`cargo` instead of compiling
+`rust/host` from source. `diy-part2.sh` rewrites the selected feed Rust packages
+(`shadowsocks-rust`, `smartdns`) to use `libstd-rust` rather than `rust/host`.
 
 ## Credits
 

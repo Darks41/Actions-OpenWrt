@@ -69,6 +69,57 @@ else
 	echo "[diy2] WARNING: $smartdns_mk not found, skip smartdns-ui CC patch" >&2
 fi
 
+# ===========================================================================
+# AC5S 6.18: use the source tree's prebuilt Rust toolchain for Rust packages.
+#
+# ac5s.config enables RUST_TOOLCHAINOPTS + RUST_TOOLCHAIN_PREBUILT, but the
+# feeds' rust-package.mk still binds selected packages to rust/host from
+# feeds/packages/lang/rust (built from source, 1.96.1) and its
+# RUST_ARCH_DEPENDS carries "@!USE_RUST_TOOLCHAIN".  With USE_RUST_TOOLCHAIN=y
+# those packages become unselectable (smartdns-ui is dropped by defconfig) or
+# still trigger the multi-hour rust/host build.  Switch the selected packages
+# to $(INCLUDE_DIR)/rust-package.mk, which downloads the prebuilt rustc/cargo
+# and builds only the target rust-std.
+# ===========================================================================
+rust_patch_file() {
+	mk="$1"
+	label="$2"
+	if [ ! -f "$mk" ]; then
+		echo "[diy2] ERROR: $mk not found ($label)" >&2
+		exit 1
+	fi
+	if grep -qF 'PKG_BUILD_DEPENDS:=rust/host' "$mk"; then
+		sed -i 's|^PKG_BUILD_DEPENDS:=rust/host$|PKG_BUILD_DEPENDS:=|' "$mk"
+	fi
+	if grep -qF 'PKG_BUILD_DEPENDS:=PACKAGE_smartdns-ui:rust/host' "$mk"; then
+		sed -i 's|^PKG_BUILD_DEPENDS:=PACKAGE_smartdns-ui:rust/host$|PKG_BUILD_DEPENDS:=|' "$mk"
+	fi
+	if grep -qF '$(TOPDIR)/feeds/packages/lang/rust/rust-package.mk' "$mk"; then
+		sed -i 's|include $(TOPDIR)/feeds/packages/lang/rust/rust-package.mk|include $(INCLUDE_DIR)/rust-package.mk|' "$mk"
+	elif grep -qF 'include ../../lang/rust/rust-package.mk' "$mk"; then
+		sed -i 's|include ../../lang/rust/rust-package.mk|include $(INCLUDE_DIR)/rust-package.mk|' "$mk"
+	fi
+	sed -i 's|$(RUST_ARCH_DEPENDS)|$(RUST_PKG_DEPENDS)|g' "$mk"
+	if [ "$label" != smartdns ]; then
+		if ! grep -qF 'CARGO_PKG_ARGS:=--locked' "$mk"; then
+			sed -i '/rust-package\.mk/a CARGO_PKG_ARGS:=--locked' "$mk"
+		fi
+	fi
+	if grep -qF 'rust/host' "$mk" || \
+	   ! grep -qF '$(INCLUDE_DIR)/rust-package.mk' "$mk" || \
+	   grep -qF '$(RUST_ARCH_DEPENDS)' "$mk"; then
+		echo "[diy2] ERROR: Rust patch incomplete in $mk ($label)" >&2
+		exit 1
+	fi
+	echo "[diy2] patched Rust package $mk"
+}
+
+rust_patch_file feeds/passwall_packages/shadowsocks-rust/Makefile shadowsocks-rust
+rust_patch_file feeds/passwall_packages/smartdns/Makefile smartdns
+if [ -f feeds/packages/net/shadowsocks-rust/Makefile ]; then
+	rust_patch_file feeds/packages/net/shadowsocks-rust/Makefile shadowsocks-rust-packages
+fi
+
 # smartdns-webui 由 Next.js 16 构建（npm install / npm run build），要求 Node >= 20.9。
 # workflow 的 apt 清单里没有 npm；OpenWrt 的 node/host 还会在 Host/Install 里删掉 npm
 # （feeds/packages/lang/node/node/Makefile:254-257），所以把 runner 预装的 Node 22/24
