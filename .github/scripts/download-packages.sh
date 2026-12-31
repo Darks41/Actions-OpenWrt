@@ -15,9 +15,10 @@
 #     mirror is unaffected). The git based download methods get
 #     GIT_HTTP_LOW_SPEED_*.
 #   * bounds the phase. make download runs in time slices under a total
-#     budget, retried up to three times. dl/ stays on disk between attempts,
-#     so a retry resumes instead of starting over; the step fails with an
-#     explicit ::error:: only when the budget is gone.
+#     budget, retried up to three times. The tree's mirror list is reordered
+#     to put the CDN first, and its download.pl is patched to resume partial
+#     .dl files with curl -C, so a retry continues instead of starting over;
+#     the step fails with an explicit ::error:: only when the budget is gone.
 #   * makes stalls visible. Every line is timestamped and a heartbeat prints
 #     dl/ and tmp/dl sizes plus the number of live curl/git processes every
 #     30 s, so the next stall names itself instead of costing an hour of
@@ -56,6 +57,107 @@ export GIT_TERMINAL_PROMPT=0
 # no strftime).
 stamp_stream() {
   perl -pe 'BEGIN { $| = 1 } my @t = gmtime; $_ = sprintf("%02d:%02d:%02d %s", $t[2], $t[1], $t[0], $_)'
+}
+
+# The upstream mirror list puts China mirrors first. On a GitHub runner those
+# are often an order of magnitude slower than the CDN, and a 148 MB kernel
+# source at 56 KB/s cannot finish inside the step. Keep every mirror as a
+# fallback, but try the CDN first.
+prefer_fast_mirrors() {
+  local json=scripts/projectsmirrors.json out
+  [[ -s $json ]] || return 0
+  if out=$(python3 - "$json" <<'PY'
+import json, sys
+path = sys.argv[1]
+order = {
+    "KERNEL": [
+        "https://cdn.kernel.org/pub/linux/kernel",
+        "https://mirrors.mit.edu/kernel",
+        "https://www.mirrorservice.org/sites/ftp.kernel.org/pub/linux/kernel",
+    ],
+    "IMMORTALWRT": [
+        "https://sources-cdn.immortalwrt.org",
+        "https://sources.immortalwrt.org",
+    ],
+    "OPENWRT": [
+        "https://sources.cdn.openwrt.org",
+        "https://sources.openwrt.org",
+    ],
+}
+try:
+    data = json.load(open(path, encoding="utf-8"))
+except Exception as exc:
+    print(f"cannot parse {path}: {exc}")
+    sys.exit(1)
+if not isinstance(data, dict):
+    print(f"{path} is not a JSON object")
+    sys.exit(1)
+parts = []
+for key, mirrors in data.items():
+    preferred = order.get(key.lstrip("@"))
+    if not preferred or not isinstance(mirrors, list):
+        continue
+    mirrors.sort(key=lambda url: next(
+        (i for i, prefix in enumerate(preferred) if url.startswith(prefix)),
+        len(preferred),
+    ))
+    parts.append(f"{key}={mirrors[0] if mirrors else '-'}")
+with open(path, "w", encoding="utf-8") as f:
+    json.dump(data, f, indent="\t")
+    f.write("\n")
+print(" ".join(parts) or "no known project mirror lists")
+PY
+  ); then
+    log "mirror priority: $out"
+  else
+    log "::warning::could not reorder mirrors; using the tree order: $out"
+  fi
+  return 0
+}
+
+# download.pl streams curl to stdout, so curl's `-C -` cannot know the offset.
+# Patch the tree's copy to keep partial .dl files and pass the offset explicitly;
+# the hash pipe must be seeded with the bytes already on disk. Anchors are
+# checked before writing, so an unfamiliar future download.pl is left untouched.
+enable_resume() {
+  local pl=scripts/download.pl out
+  [[ -f $pl ]] || return 0
+  if out=$(python3 - "$pl" 2>&1 <<'PY'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+marker = "# CI_RESUME_PATCH"
+if marker in text:
+    print("already enabled")
+    sys.exit(0)
+replacements = [
+    ("tool", "my $download_tool;\n",
+     "my $download_tool;\nmy $resume_from = 0; # CI_RESUME_PATCH\n"),
+    ("curl", "\t\t\tshellwords($ENV{CURL_OPTIONS} || ''),\n\t\t\t$url);",
+     "\t\t\tshellwords($ENV{CURL_OPTIONS} || ''),\n\t\t\t$resume_from ? ('-C', $resume_from) : (),\n\t\t\t$url);"),
+    ("else", "\t} else {\n\t\tif ($mirror =~ /a=snapshot/) {",
+     "\t} else {\n\t\t$resume_from = 0;\n\t\tif ($download_tool eq \"curl\" && -s \"$target/$filename.dl\") {\n\t\t\t$resume_from = -s \"$target/$filename.dl\";\n\t\t}\n\t\tif ($mirror =~ /a=snapshot/) {"),
+    ("open", "\t\topen OUTPUT, \"> $target/$filename.dl\" or die \"Cannot create file $target/$filename.dl: $!\\n\";",
+     "\t\tmy $mode = $resume_from ? \">>\" : \">\";\n\t\topen OUTPUT, $mode, \"$target/$filename.dl\" or die \"Cannot create file $target/$filename.dl: $!\\n\";"),
+    ("hash", "\t\t$hash_cmd and do {\n\t\t\topen MD5SUM, \"| $hash_cmd > '$target/$filename.hash'\" or die \"Cannot launch $hash_cmd.\\n\";\n\t\t};",
+     "\t\t$hash_cmd and do {\n\t\t\topen MD5SUM, \"| $hash_cmd > '$target/$filename.hash'\" or die \"Cannot launch $hash_cmd.\\n\";\n\t\t};\n\t\tif ($resume_from && $hash_cmd) {\n\t\t\topen PREV, \"<\", \"$target/$filename.dl\" or die \"Cannot read partial download $target/$filename.dl: $!\\n\";\n\t\t\tbinmode PREV;\n\t\t\tmy $prevbuf;\n\t\t\twhile (read PREV, $prevbuf, 1048576) {\n\t\t\t\tprint MD5SUM $prevbuf;\n\t\t\t}\n\t\t\tclose PREV;\n\t\t}"),
+    ("fail", "\t\tif ($? >> 8) {\n\t\t\tprint STDERR \"Download failed.\\n\";\n\t\t\tcleanup();\n\t\t\treturn;\n\t\t}",
+     "\t\tif ($? >> 8) {\n\t\t\tprint STDERR \"Download failed.\\n\";\n\t\t\tif ($resume_from && $hash_cmd) {\n\t\t\t\tmy $sum = `cat \"$target/$filename.dl\" | $hash_cmd`;\n\t\t\t\tif ($sum =~ /^(\\w+)/ && $1 eq $file_hash) {\n\t\t\t\t\tunlink \"$target/$filename\";\n\t\t\t\t\tmove(\"$target/$filename.dl\", \"$target/$filename\");\n\t\t\t\t\tcleanup();\n\t\t\t\t\treturn;\n\t\t\t\t}\n\t\t\t}\n\t\t\treturn;\n\t\t}"),
+]
+for name, old, new in replacements:
+    count = text.count(old)
+    if count != 1:
+        sys.exit(f"anchor {name} matched {count} times")
+    text = text.replace(old, new)
+open(path, "w", encoding="utf-8").write(text)
+print("patched")
+PY
+  ); then
+    log "download resume: $out"
+  else
+    log "::warning::download.pl resume patch skipped: $out"
+  fi
+  return 0
 }
 
 # git based download methods clone into tmp/dl and only move the finished
@@ -128,6 +230,9 @@ if ! make defconfig 2>&1 | stamp_stream; then
   log "::error::make defconfig failed (rc=$rc)"
   exit 1
 fi
+
+prefer_fast_mirrors
+enable_resume
 
 start=$(date +%s)
 attempt=0
