@@ -10,13 +10,14 @@
 # job's 360 minute ceiling. This wrapper fixes the three parts of that:
 #
 #   * bounds every transfer. download.pl appends $CURL_OPTIONS to the curl
-#     command line and later options win, so --speed-time/--speed-limit apply
-#     (a transfer is aborted only after 90 s below 4 KB/s -- a slow but moving
-#     mirror is unaffected). The git based download methods get
+#     command line and later options win, so --speed-time/--speed-limit apply.
+#     A mirror below 32 KB/s for 30 s is aborted after at most 60 s of retries,
+#     so a 22 KB/s CDN cannot consume a whole 20 minute slice while a healthy
+#     mirror waits behind it. The git based download methods get
 #     GIT_HTTP_LOW_SPEED_*.
 #   * bounds the phase. make download runs in time slices under a total
 #     budget, retried up to three times. The tree's mirror list is reordered
-#     to put the CDN first, and its download.pl is patched to resume partial
+#     after measured runner speed, and its download.pl is patched to resume partial
 #     .dl files with curl -C, so a retry continues instead of starting over;
 #     the step fails with an explicit ::error:: only when the budget is gone.
 #   * makes stalls visible. Every line is timestamped and a heartbeat prints
@@ -47,9 +48,9 @@ log() { printf '%s %s\n' "$(now)" "$*"; }
 
 # download.pl only reaches curl if the tree is new enough to read CURL_OPTIONS;
 # an older tree ignores it silently, so say so instead of pretending.
-export CURL_OPTIONS=${CURL_OPTIONS:---retry 5 --retry-delay 5 --retry-connrefused --speed-time 90 --speed-limit 4096}
-export GIT_HTTP_LOW_SPEED_LIMIT=${GIT_HTTP_LOW_SPEED_LIMIT:-4096}
-export GIT_HTTP_LOW_SPEED_TIME=${GIT_HTTP_LOW_SPEED_TIME:-90}
+export CURL_OPTIONS=${CURL_OPTIONS:---retry 5 --retry-delay 5 --retry-connrefused --retry-max-time 60 --speed-time 30 --speed-limit 32768}
+export GIT_HTTP_LOW_SPEED_LIMIT=${GIT_HTTP_LOW_SPEED_LIMIT:-32768}
+export GIT_HTTP_LOW_SPEED_TIME=${GIT_HTTP_LOW_SPEED_TIME:-30}
 export GIT_TERMINAL_PROMPT=0
 
 # Timestamp every line of the streamed output. perl is part of the build
@@ -62,7 +63,9 @@ stamp_stream() {
 # The upstream mirror list puts China mirrors first. On a GitHub runner those
 # are often an order of magnitude slower than the CDN, and a 148 MB kernel
 # source at 56 KB/s cannot finish inside the step. Keep every mirror as a
-# fallback, but try the CDN first.
+# fallback, but try the CDN first. For OpenWrt sources the origin host
+# (sources.openwrt.org) measured 65 KB/s in the same run where the CDN held
+# 22 KB/s, so it goes before the CDN.
 prefer_fast_mirrors() {
   local json=scripts/projectsmirrors.json out
   [[ -s $json ]] || return 0
@@ -71,7 +74,7 @@ import json, sys
 path = sys.argv[1]
 order = {
     "KERNEL": [
-        "https://cdn.kernel.org/pub/linux/kernel",
+        "https://cdn.kernel.org/pub",
         "https://mirrors.mit.edu/kernel",
         "https://www.mirrorservice.org/sites/ftp.kernel.org/pub/linux/kernel",
     ],
@@ -80,8 +83,8 @@ order = {
         "https://sources.immortalwrt.org",
     ],
     "OPENWRT": [
-        "https://sources.cdn.openwrt.org",
         "https://sources.openwrt.org",
+        "https://sources.cdn.openwrt.org",
     ],
 }
 try:
