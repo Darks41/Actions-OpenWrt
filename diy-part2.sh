@@ -9,7 +9,25 @@
 # This is free software, licensed under the MIT License.
 # See /LICENSE for more information.
 #
-# 原始版本已备份为 diy-part2.sh.old（同一目录，仅供对照，不会被执行）。
+# ===========================================================================
+# 两个互斥版本（同目录，切换方法见 README.md「上游包 / 自建包切换」）：
+#   diy-part2.sh       工作流执行的文件
+#   diy-part2.sh.new   备用版本（.new 后缀不会被执行）
+# 两版共享全部 feed/Rust 包补丁和 hash 修正函数；仅 VENDOR_HASH_MODE 不同：
+#   upstream  保留 feed 的官方 PKG_HASH，使用上游 vendor tarball
+#   self      使用本构建生成并验证的 vendor 哈希
+# CI 下载修复（镜像、断点续传、限速）在 .github/scripts/download-packages.sh，
+# 与 diy 版本切换无关。
+# ===========================================================================
+VENDOR_HASH_MODE=self
+
+case "$VENDOR_HASH_MODE" in
+	upstream|self) ;;
+	*)
+		echo "[diy2] ERROR: VENDOR_HASH_MODE must be upstream or self: $VENDOR_HASH_MODE" >&2
+		exit 1
+		;;
+esac
 #
 
 # ---------------------------------------------------------------------------
@@ -163,6 +181,8 @@ rust_patch_file() {
 		sed -i 's|include $(TOPDIR)/feeds/packages/lang/rust/rust-package.mk|include $(INCLUDE_DIR)/rust-package.mk|' "$mk"
 	elif grep -qF 'include ../../lang/rust/rust-package.mk' "$mk"; then
 		sed -i 's|include ../../lang/rust/rust-package.mk|include $(INCLUDE_DIR)/rust-package.mk|' "$mk"
+	elif grep -qF 'include $(RUST_MK_DIR)/rust-package.mk' "$mk"; then
+		sed -i 's|include $(RUST_MK_DIR)/rust-package.mk|include $(INCLUDE_DIR)/rust-package.mk|' "$mk"
 	fi
 	sed -i 's|$(RUST_ARCH_DEPENDS)|$(RUST_PKG_DEPENDS)|g' "$mk"
 	if [ "$label" != smartdns ]; then
@@ -228,7 +248,6 @@ rust_patch_file feeds/passwall_packages/shadowsocks-rust/Makefile shadowsocks-ru
 rust_patch_file feeds/passwall_packages/smartdns/Makefile smartdns
 if [ -f feeds/packages/net/shadowsocks-rust/Makefile ]; then
 	rust_patch_file feeds/packages/net/shadowsocks-rust/Makefile shadowsocks-rust-packages
-	fix_shadowsocks_vendor_hash feeds/packages/net/shadowsocks-rust/Makefile
 fi
 
 rust_bindgen_mk=feeds/packages/devel/rust-bindgen/Makefile
@@ -247,7 +266,15 @@ if grep -qF 'HOST_BUILD_DEPENDS:=rust/host' "$rust_bindgen_mk"; then
 	exit 1
 fi
 echo "[diy2] patched Rust host package $rust_bindgen_mk"
-fix_rust_bindgen_vendor_hash "$rust_bindgen_mk"
+
+if [ "$VENDOR_HASH_MODE" = self ]; then
+	if [ -f feeds/packages/net/shadowsocks-rust/Makefile ]; then
+		fix_shadowsocks_vendor_hash feeds/packages/net/shadowsocks-rust/Makefile
+	fi
+	fix_rust_bindgen_vendor_hash "$rust_bindgen_mk"
+else
+	echo "[diy2] VENDOR_HASH_MODE=upstream: keep feed PKG_HASH values"
+fi
 
 # smartdns-webui 由 Next.js 16 构建（npm install / npm run build），要求 Node >= 20.9。
 # workflow 的 apt 清单里没有 npm；OpenWrt 的 node/host 还会在 Host/Install 里删掉 npm

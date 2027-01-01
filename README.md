@@ -54,6 +54,45 @@ their titles carry the branch and the update time (Beijing time).
 **Clearing the cache:** delete that branch's `dl-cache*` and `ccache-cache*`
 Releases. To disable caching, set `CACHE_DL: false` and `CACHE_CCACHE: false`.
 
+## 上游包 / 自建包切换（`diy-part2.sh`）
+
+> [!RULE]
+> 工作流只执行精确名为 `diy-part2.sh` 的文件；`.new` / `.old` 后缀的副本不会被执行。
+
+每个分支在仓库根目录保留两个互斥版本：当前执行的 `diy-part2.sh` 和未执行的
+`diy-part2.sh.new`。两版内容相同，仅 `VENDOR_HASH_MODE` 一行不同：
+
+- `VENDOR_HASH_MODE=upstream`：保留 feed 的官方 `PKG_HASH`，使用上游 `*-vendor.tar.zst`。
+- `VENDOR_HASH_MODE=self`：使用本构建生成的 vendor 哈希，当前覆盖 `shadowsocks-rust`
+  1.24.0 和 `rust-bindgen` 0.72.1。版本变化后脚本会保留 feed 的 `PKG_HASH`，需要同步更新
+  `diy-part2.sh` 中的版本判断和哈希。
+
+各分支默认版本：
+
+| Branch | `diy-part2.sh` | `diy-part2.sh.new` |
+| --- | --- | --- |
+| `snapshot` | `upstream` | `self` |
+| `r4pro` | `self` | `upstream` |
+| `beeconmini-ac5s-6.18` | `upstream` | `self` |
+
+切换方法（把当前版本停用，再启用备用版本）：
+
+```sh
+mv diy-part2.sh diy-part2.sh.old
+mv diy-part2.sh.new diy-part2.sh
+```
+
+切回：
+
+```sh
+mv diy-part2.sh diy-part2.sh.new
+mv diy-part2.sh.old diy-part2.sh
+```
+
+两版共享相同的 feed/Rust 包补丁和全部 hash 修正函数定义；`upstream` 仅不调用 hash 修正。
+CI 下载修复（镜像优先级、断点续传、限速）位于 `.github/scripts/download-packages.sh` 和
+workflow，由两个 diy 版本共享使用，不随 diy 文件切换变化。
+
 ## r4pro: 2.5G copper SFP fix for the BPI-R4 Pro 4E
 
 The `r4pro` branch is `snapshot` plus two kernel patches, which `diy-part2.sh`
