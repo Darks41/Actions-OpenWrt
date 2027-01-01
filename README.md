@@ -101,6 +101,31 @@ Releases. To disable caching, set `CACHE_DL: false` and `CACHE_CCACHE: false`.
 CI 下载修复（镜像优先级、断点续传、限速）位于 `.github/scripts/download-packages.sh` 和
 workflow，由两个 diy 版本共享使用，不随 diy 文件切换变化。
 
+### 本次修复记录（2027-01-01）
+
+> [!FACT]
+> 当前修复版本已刷机实测通过。
+
+长期修复：
+
+- `Download package`：`prefer_fast_mirrors` 优先使用快镜像（KERNEL CDN、ImmortalWrt/OpenWrt 快源），其余镜像保留为回退；`enable_resume` 为 `scripts/download.pl` 打续传补丁，重试从 `.dl` 继续；curl/git 低速阈值为 32768 B/s × 30 s。
+- Rust：启用 `CONFIG_USE_RUST_PREBUILT`；`diy-part2.sh` 改写所选 feed 的 `rust/host` 依赖、`RUST_ARCH_DEPENDS` 和 `rust-package.mk` include，并处理 `PKG_BUILD_DEPENDS+=` 与 `include $(RUST_MK_DIR)/rust-package.mk`。使用 passwall smartdns 的分支还会处理带引号的 `CC="$(TARGET_CC)"` 和警告文本展开。
+- 仅保留 Xray：`.config` 和 diy 已移除 Shadowsocks、ShadowsocksR、Simple-Obfs、V2ray-Plugin；passwall 仍启用 `INCLUDE_Xray` 和 `xray-core`。
+- 两个 diy 版本、切换命令与当前状态见上一节。
+
+### 临时自建包与上游恢复
+
+> [!OPEN]
+> `rust-bindgen-0.72.1-vendor.tar.zst` 尚未在上游发布；`self` 使用的哈希 `272d2cb43e29ba1a8b8a506e849f72063e9bcf703b09fe6d44f05d9bbce22b00` 是当前构建自建包，仅为临时方案。上游发布后按上面的 self → upstream 步骤切回，并把切换提交、推送。
+
+检查上游包：
+
+- 浏览器或 `curl -IL`：`https://sources.openwrt.org/sources/rust-bindgen-0.72.1-vendor.tar.zst`、`https://sources.cdn.openwrt.org/sources/rust-bindgen-0.72.1-vendor.tar.zst`；HTTP 200 即已发布。
+- 校验：`curl -fsSL <url> | sha256sum` 应等于官方 `PKG_HASH` `1ef001604bbca1bad7455df179c470239c944392fe44c3f172baf7981938606e`。
+- 本地 `self` 临时包哈希：`272d2cb43e29ba1a8b8a506e849f72063e9bcf703b09fe6d44f05d9bbce22b00`。
+- Shadowsocks Rust 已从配置和 diy 删除，不需要其 vendor 包。
+- 除上述 `rust-bindgen` 临时哈希外，下载、预编译 Rust、feed 补丁、移除 Shadowsocks、双 diy 版本切换都是长期修复。
+
 ## Credits
 
 - [Microsoft Azure](https://azure.microsoft.com)
