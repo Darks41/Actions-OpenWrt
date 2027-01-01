@@ -119,8 +119,10 @@ if [ -f "$smartdns_mk" ]; then
 			echo "[diy2] ERROR: patch did not apply to $smartdns_mk" >&2
 			exit 1
 		fi
+	elif grep -qF 'CC="$(TARGET_CC)"' "$smartdns_mk"; then
+		echo "[diy2] smartdns-ui CC is already quoted, skip"
 	else
-		echo "[diy2] WARNING: 'CC=$(TARGET_CC)' not found in $smartdns_mk (upstream may have fixed it, please re-check)" >&2
+		echo "[diy2] WARNING: 'CC=\$(TARGET_CC)' not found in $smartdns_mk (upstream may have fixed it, please re-check)" >&2
 	fi
 else
 	echo "[diy2] WARNING: $smartdns_mk not found, skip smartdns-ui CC patch" >&2
@@ -146,16 +148,16 @@ rust_patch_file() {
 		exit 1
 	fi
 	if grep -qF 'PKG_BUILD_DEPENDS:=rust/host' "$mk"; then
-		sed -i 's|^PKG_BUILD_DEPENDS:=rust/host$|PKG_BUILD_DEPENDS:=|' "$mk"
+		sed -i 's|^[[:space:]]*PKG_BUILD_DEPENDS:=rust/host[[:space:]]*$|PKG_BUILD_DEPENDS:=|' "$mk"
 	fi
 	if grep -qF 'PKG_BUILD_DEPENDS:=PACKAGE_smartdns-ui:rust/host' "$mk"; then
-		sed -i 's|^PKG_BUILD_DEPENDS:=PACKAGE_smartdns-ui:rust/host$|PKG_BUILD_DEPENDS:=|' "$mk"
+		sed -i 's|^[[:space:]]*PKG_BUILD_DEPENDS:=PACKAGE_smartdns-ui:rust/host[[:space:]]*$|PKG_BUILD_DEPENDS:=|' "$mk"
 	fi
 	if grep -qF 'PKG_BUILD_DEPENDS+=rust/host' "$mk"; then
-		sed -i 's|^PKG_BUILD_DEPENDS+=rust/host$|PKG_BUILD_DEPENDS+=|' "$mk"
+		sed -i 's|^[[:space:]]*PKG_BUILD_DEPENDS+=rust/host[[:space:]]*$|PKG_BUILD_DEPENDS+=|' "$mk"
 	fi
 	if grep -qF 'PKG_BUILD_DEPENDS+=PACKAGE_smartdns-ui:rust/host' "$mk"; then
-		sed -i 's|^PKG_BUILD_DEPENDS+=PACKAGE_smartdns-ui:rust/host$|PKG_BUILD_DEPENDS+=|' "$mk"
+		sed -i 's|^[[:space:]]*PKG_BUILD_DEPENDS+=PACKAGE_smartdns-ui:rust/host[[:space:]]*$|PKG_BUILD_DEPENDS+=|' "$mk"
 	fi
 	if grep -qF '$(TOPDIR)/feeds/packages/lang/rust/rust-package.mk' "$mk"; then
 		sed -i 's|include $(TOPDIR)/feeds/packages/lang/rust/rust-package.mk|include $(INCLUDE_DIR)/rust-package.mk|' "$mk"
@@ -165,7 +167,7 @@ rust_patch_file() {
 	sed -i 's|$(RUST_ARCH_DEPENDS)|$(RUST_PKG_DEPENDS)|g' "$mk"
 	if [ "$label" != smartdns ]; then
 		if ! grep -qF 'CARGO_PKG_ARGS:=--locked' "$mk"; then
-			sed -i '/rust-package\.mk/a CARGO_PKG_ARGS:=--locked' "$mk"
+			sed -i '/^[[:space:]]*include .*rust-package\.mk/a CARGO_PKG_ARGS:=--locked' "$mk"
 		fi
 	fi
 	if grep -qF 'rust/host' "$mk" || \
