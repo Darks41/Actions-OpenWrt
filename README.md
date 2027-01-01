@@ -89,6 +89,8 @@ mv diy-part2.sh diy-part2.sh.new
 mv diy-part2.sh.old diy-part2.sh
 ```
 
+切换后需要提交并推送，远程 CI 才会使用对应版本；只改本地文件名不会影响 GitHub Actions。
+
 两版共享相同的 feed/Rust 包补丁和全部 hash 修正函数定义；`upstream` 仅不调用 hash 修正。
 CI 下载修复（镜像优先级、断点续传、限速）位于 `.github/scripts/download-packages.sh` 和
 workflow，由两个 diy 版本共享使用，不随 diy 文件切换变化。
