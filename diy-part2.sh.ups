@@ -12,7 +12,8 @@
 # ===========================================================================
 # 两个互斥版本（同目录，切换方法见 README.md「上游包 / 自建包切换」）：
 #   diy-part2.sh       工作流执行的文件
-#   diy-part2.sh.new   备用版本（.new 后缀不会被执行）
+#   diy-part2.sh.ups   upstream 版（仅未启用时存在，后缀不会被执行）
+#   diy-part2.sh.sel   self 版（仅未启用时存在，后缀不会被执行）
 # 两版共享全部 feed/Rust 包补丁和 hash 修正函数；仅
 # VENDOR_HASH_MODE 不同：
 #   upstream  保留 feed 的官方 PKG_HASH，使用上游 vendor tarball
@@ -143,11 +144,7 @@ rust_patch_file() {
 	echo "[diy2] patched Rust package $mk"
 }
 
-rust_patch_file feeds/passwall_packages/shadowsocks-rust/Makefile shadowsocks-rust
 rust_patch_file feeds/passwall_packages/smartdns/Makefile smartdns
-if [ -f feeds/packages/net/shadowsocks-rust/Makefile ]; then
-	rust_patch_file feeds/packages/net/shadowsocks-rust/Makefile shadowsocks-rust-packages
-fi
 
 rust_bindgen_mk=feeds/packages/devel/rust-bindgen/Makefile
 if [ ! -f "$rust_bindgen_mk" ]; then
@@ -166,26 +163,7 @@ if grep -qF 'HOST_BUILD_DEPENDS:=rust/host' "$rust_bindgen_mk"; then
 fi
 echo "[diy2] patched Rust host package $rust_bindgen_mk"
 
-# 两个 diy 版本共享以下 hash 修正函数；只有 self 模式会调用它们。
-fix_shadowsocks_vendor_hash() {
-	mk="$1"
-	[ -f "$mk" ] || return 0
-	local old_hash=27ab5b2afac5dbd037e08767efada6ca38a6a64e72ce05358f7ca7fe9e4ca895
-	local new_hash=542396b6facd6af130920fe792a57df2c6d8be08e5eadcf5e87806ee4d6c30f9
-	if ! grep -qE '^PKG_VERSION:=1\.24\.0[[:space:]]*$' "$mk"; then
-		echo "[diy2] shadowsocks-rust is not 1.24.0; leaving PKG_HASH alone"
-		return 0
-	fi
-	if grep -qF "PKG_HASH:=$old_hash" "$mk"; then
-		sed -i "s|^PKG_HASH:=${old_hash}|PKG_HASH:=${new_hash}|" "$mk"
-		echo "[diy2] updated shadowsocks-rust vendor hash to $new_hash"
-	fi
-	if ! grep -qF "PKG_HASH:=$new_hash" "$mk"; then
-		echo "[diy2] ERROR: shadowsocks-rust 1.24.0 has unexpected PKG_HASH" >&2
-		exit 1
-	fi
-}
-
+# 两个 diy 版本共享以下 hash 修正函数；只有 self 模式会调用它。
 fix_rust_bindgen_vendor_hash() {
 	mk="$1"
 	[ -f "$mk" ] || return 0
@@ -206,9 +184,6 @@ fix_rust_bindgen_vendor_hash() {
 }
 
 if [ "$VENDOR_HASH_MODE" = self ]; then
-	if [ -f feeds/packages/net/shadowsocks-rust/Makefile ]; then
-		fix_shadowsocks_vendor_hash feeds/packages/net/shadowsocks-rust/Makefile
-	fi
 	fix_rust_bindgen_vendor_hash "$rust_bindgen_mk"
 else
 	echo "[diy2] VENDOR_HASH_MODE=upstream: keep feed PKG_HASH values"

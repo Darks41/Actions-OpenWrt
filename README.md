@@ -57,39 +57,45 @@ Releases. To disable caching, set `CACHE_DL: false` and `CACHE_CCACHE: false`.
 ## 上游包 / 自建包切换（`diy-part2.sh`）
 
 > [!RULE]
-> 工作流只执行精确名为 `diy-part2.sh` 的文件；`.new` / `.old` 后缀的副本不会被执行。
+> 工作流只执行精确名为 `diy-part2.sh` 的文件；`.ups` / `.sel` 后缀的副本不会被执行。
 
-每个分支在仓库根目录保留两个互斥版本：当前执行的 `diy-part2.sh` 和未执行的
-`diy-part2.sh.new`。两版内容相同，仅 `VENDOR_HASH_MODE` 一行不同：
+每个分支在仓库根目录保留两个互斥版本：当前执行的 `diy-part2.sh` 和一个未启用的后缀文件：
+`.ups` 表示 upstream 版本，`.sel` 表示 self 版本。两版内容相同，仅
+`VENDOR_HASH_MODE` 一行不同：
 
 - `VENDOR_HASH_MODE=upstream`：保留 feed 的官方 `PKG_HASH`，使用上游 `*-vendor.tar.zst`。
-- `VENDOR_HASH_MODE=self`：使用本构建生成的 vendor 哈希，当前覆盖 `shadowsocks-rust`
-  1.24.0 和 `rust-bindgen` 0.72.1。版本变化后脚本会保留 feed 的 `PKG_HASH`，需要同步更新
-  `diy-part2.sh` 中的版本判断和哈希。
+- `VENDOR_HASH_MODE=self`：使用本构建生成的 vendor 哈希，当前只覆盖 `rust-bindgen`
+  0.72.1。版本变化后脚本会保留 feed 的 `PKG_HASH`，需要同步更新 `diy-part2.sh` 中的版本判断和哈希。
 
-各分支默认版本：
+当前各分支状态（active / 未启用的后缀文件）：
 
-| Branch | `diy-part2.sh` | `diy-part2.sh.new` |
+| Branch | active `diy-part2.sh` | 未启用文件 |
 | --- | --- | --- |
-| `snapshot` | `upstream` | `self` |
-| `r4pro` | `self` | `upstream` |
-| `beeconmini-ac5s-6.18` | `upstream` | `self` |
+| `snapshot` | `self` | `diy-part2.sh.ups`（`upstream`） |
+| `r4pro` | `self` | `diy-part2.sh.ups`（`upstream`） |
+| `beeconmini-ac5s-6.18` | `self` | `diy-part2.sh.ups`（`upstream`） |
 
-切换方法（把当前版本停用，再启用备用版本）：
+切换方法：
 
-```sh
-mv diy-part2.sh diy-part2.sh.old
-mv diy-part2.sh.new diy-part2.sh
-```
+- upstream → self：
 
-切回：
+  ```sh
+  mv diy-part2.sh diy-part2.sh.ups
+  mv diy-part2.sh.sel diy-part2.sh
+  ```
 
-```sh
-mv diy-part2.sh diy-part2.sh.new
-mv diy-part2.sh.old diy-part2.sh
-```
+- self → upstream：
+
+  ```sh
+  mv diy-part2.sh diy-part2.sh.sel
+  mv diy-part2.sh.ups diy-part2.sh
+  ```
 
 切换后需要提交并推送，远程 CI 才会使用对应版本；只改本地文件名不会影响 GitHub Actions。
+
+> [!FACT]
+> 当前三分支的 `.config` 已关闭 Shadowsocks、ShadowsocksR、Simple-Obfs 和
+> V2ray-Plugin；diy 也不再修补 `shadowsocks-rust`。
 
 两版共享相同的 feed/Rust 包补丁和全部 hash 修正函数定义；`upstream` 仅不调用 hash 修正。
 CI 下载修复（镜像优先级、断点续传、限速）位于 `.github/scripts/download-packages.sh` 和
@@ -98,7 +104,7 @@ workflow，由两个 diy 版本共享使用，不随 diy 文件切换变化。
 **AC5S Rust toolchain:** the AC5S config enables `CONFIG_RUST_TOOLCHAIN_PREBUILT`
 so the source tree downloads a prebuilt `rustc`/`cargo` instead of compiling
 `rust/host` from source. `diy-part2.sh` rewrites the selected feed Rust packages
-(`shadowsocks-rust`, `smartdns`) to use `libstd-rust` rather than `rust/host`.
+(`smartdns`) to use `libstd-rust` rather than `rust/host`.
 
 ## Credits
 
